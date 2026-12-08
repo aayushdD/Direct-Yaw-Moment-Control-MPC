@@ -139,9 +139,6 @@ The KF has no second internal moment-history variable. This reconstructed moment
 | Inside MPC, after receiving estimated vy | std 0.05 m/s | Additional noise after KF output |
 | Inside reference function | vx std 0.10 m/s | Reference receives its own additional noise |
 
-The KF assumes ay variance 0.0025, but the injected ay noise alone has variance 0.05: a factor of 20 larger. The filter therefore assumes a more accurate accelerometer than this experiment supplies. This can contribute to jitter, but does not alone prove the cause of a measured result. Speed measurement is mean wheel angular speed multiplied by mean dynamic radius, with no explicit additive noise in that path; wheel slip remains a measurement error source. The average-product approximation is not generally the same as averaging individual wheel linear speeds.
-
-The three direct-state models contain none of those DYC-script `randn` calls. Keep these variants separate in reported comparisons. If the intended study is sensor noise followed by filtering, move/remove post-estimation injections in a subsequent, separately versioned change after choosing the experiment definition. They are preserved here because the files do not establish which injections were intentional.
 
 periods; (3) decide matched versus mismatched mu; (4) define independent sensor-noise sources, seeds and whether post-filter noise is intentional; (5) confirm ASM built-in stability/ABS settings; (6) log requested/reconstructed moment, all wheel commands, true/estimated velocities, yaw reference/actual yaw, sideslip and solver status where available. Use the run metadata template. Export ModelDesk scenario/dataset, required initialization files, ControlDesk layout and logs alongside the baseline; SLX files alone do not make the execution reproducible.
 
