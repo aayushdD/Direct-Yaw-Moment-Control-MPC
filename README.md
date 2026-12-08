@@ -139,7 +139,3 @@ The KF has no second internal moment-history variable. This reconstructed moment
 | Inside MPC, after receiving estimated vy | std 0.05 m/s | Additional noise after KF output |
 | Inside reference function | vx std 0.10 m/s | Reference receives its own additional noise |
 
-
-periods; (3) decide matched versus mismatched mu; (4) define independent sensor-noise sources, seeds and whether post-filter noise is intentional; (5) confirm ASM built-in stability/ABS settings; (6) log requested/reconstructed moment, all wheel commands, true/estimated velocities, yaw reference/actual yaw, sideslip and solver status where available. Use the run metadata template. Export ModelDesk scenario/dataset, required initialization files, ControlDesk layout and logs alongside the baseline; SLX files alone do not make the execution reproducible.
-
-Step 1 is complete as a traceable source/configuration freeze. Runtime acceptance and quantitative performance comparisons remain separate work.
