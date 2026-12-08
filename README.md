@@ -126,46 +126,11 @@ Quantitative comparisons should report yaw-rate tracking error, peak sideslip, t
 
 | File | Description |
 |---|---|
-| `asm_tr_1_hw5_MPC_external_ref7_front_brake.slx` | MPC with direct state feedback |
-| `asm_tr_1_hw5_flatness_external_ref7_front_brake.slx` | Flatness-based DYC |
-| `asm_tr_1_hw5_no_dyc_ref7_front_brake.slx` | Custom DYC disabled |
-| `why_not_compile_estimators_4.slx` | MPC with velocity estimation and noise injection |
+| `MPC.slx` | MPC with direct state feedback |
+| `Flatness_based.slx` | Flatness-based DYC |
+| `no_DYC.slx` | Custom DYC disabled |
+| `MPC_KF_estimator.slx` | MPC with velocity estimation and noise injection |
 
-## Running the Project
 
-1. Configure MATLAB/Simulink with the required dSPACE ASM and VEOS installation.
-2. Load the corresponding ASM vehicle dataset and model initialization files.
-3. Load the ModelDesk scenario and confirm road friction, speed profile and driver limits.
-4. Open the desired Simulink model.
-5. Verify sample times, signal units, controller friction assumptions and noise settings.
-6. Generate and execute the VEOS application.
-7. Record signals using ControlDesk and inspect the maneuver in AURELION.
-8. Export measurement data for quantitative comparison.
 
-The SLX files alone do not provide a complete reproducible simulation. Execution also requires the corresponding vehicle dataset, scenario, initialization dependencies and compatible software installation.
 
-## Current Status and Limitations
-
-The four supplied models have been preserved as an as-received baseline, with extracted controller code, configuration records and file hashes.
-
-The static audit identified several items requiring attention:
-
-- Additional noise is injected inside MPC and the reference generator in the estimator variant, after velocity estimation.
-- The same added accelerometer-noise signal is shared between longitudinal and lateral acceleration.
-- Injected lateral-acceleration noise variance differs from the KF measurement covariance.
-- Effective estimator and delay execution periods require verification.
-- Allocated-torque-based yaw moment is an approximation of the moment actually achieved at the tires.
-- The linear prediction model does not explicitly represent nonlinear tire saturation or combined-slip dynamics.
-
-These limitations should be considered when interpreting results. The baseline audit did not execute MATLAB compilation, VEOS generation or simulation.
-
-Quantitative results and demonstration media will be added alongside the corresponding measurement data and experiment configurations.
-
-## Documentation
-
-See [the implementation baseline audit](docs/BASELINE_AUDIT.md) for controller equations, configuration details, estimator covariances, signal connections and identified limitations.
-
-## Author
-
-**Aayush Dulal**  
-Vehicle Dynamics and Control Project
