@@ -1,140 +1,171 @@
-# VD_project — implementation baseline v1.0.0
+# Vehicle Lateral Stability Control Using MPC
 
+Direct yaw control through differential braking, implemented in MATLAB/Simulink and evaluated using the dSPACE ASM vehicle model.
 
-## 1. Model identification
+This project compares model predictive control (MPC), flatness-based control and operation without the custom DYC controller. It also investigates longitudinal and lateral velocity estimation using Kalman filtering.
 
-| Model | Actual implementation | Controller state feedback |
-|---|---|---|
-| `asm_tr_1_hw5_flatness_external_ref7_front_brake.slx` | Flatness-based DYC with external yaw-rate reference | Plant lateral velocity and yaw rate |
-| `asm_tr_1_hw5_MPC_external_ref7_front_brake.slx` | Constrained linear, speed-scheduled MPC | Plant lateral velocity and yaw rate |
-| `asm_tr_1_hw5_no_dyc_ref7_front_brake.slx` | MPC remains in the file; `DYC Controller1/Gain1` is zero before allocation | Controller computes, but additional DYC moment is disabled |
-| `why_not_compile_estimators_4.slx` | MPC with scalar longitudinal KF and lateral KF | Estimated longitudinal/lateral speed; noisy measured yaw rate |
+## Objective
 
-“No DYC” means the additional custom DYC moment is disabled. It does not establish whether every built-in ASM braking/driver stability intervention is disabled. Record those scenario settings before comparison.
+During demanding maneuvers, tracking a desired yaw rate alone may not adequately limit vehicle sideslip. This project investigates whether an MPC controller can balance yaw-rate tracking, lateral-motion suppression and braking limits to improve lateral stability.
 
-Source hashes are in `SHA256SUMS.txt`. `models/` preserves the four original filenames and byte contents. `chart_manifest.json` maps extracted MATLAB code to its block path. Extracted code is for review; the SLX files remain authoritative.
+The controller generates an additional yaw moment. A brake allocator converts this command into individual front and rear wheel braking torques.
 
-## 2. Common vehicle model and interfaces
+## Simulation Environment
 
-Controller states are x = [v_y, r]^T, with r = yaw rate, input external yaw moment M_z and measured steering delta_f. The continuous model is
+| Tool | Purpose |
+|---|---|
+| MATLAB/Simulink | Controller, estimator and brake-allocation implementation |
+| ASM Vehicle Dynamics | High-fidelity vehicle plant |
+| ModelDesk | Vehicle and driving-scenario configuration |
+| VEOS | Software-in-the-loop execution |
+| ControlDesk | Signal monitoring and measurement logging |
+| AURELION | Simulation visualization |
 
-    xdot = A(v_x) x + [0; 1/Iz] M_z + [Caf/m; Caf*lf/Iz] delta_f
+The controller uses a simplified bicycle model, while ASM provides the higher-fidelity plant used for evaluation.
 
-    A11 = -(Caf+Car)/(m*vx)
-    A12 = (Car*lr-Caf*lf)/(m*vx) - vx
-    A21 = (Car*lr-Caf*lf)/(Iz*vx)
-    A22 = -(Caf*lf^2+Car*lr^2)/(Iz*vx)
+## Controllers
 
-Caf and Car are axle cornering stiffnesses [N/rad], m [kg], Iz [kg m²], lengths [m], velocities [m/s], angles [rad], yaw rate [rad/s] and moments/torques [N m]. The linear tire model is a controller approximation; ASM supplies the higher-fidelity plant.
+### Model Predictive Control
 
-Steering uses selected left/right wheel angle components averaged with gain 0.5. Lateral velocity and yaw rate come from selected components of the vehicle-body velocity and angular-rate vectors. Sideslip logging computes atan2(v_y,v_x)*180/pi from plant signals, including in the estimator model; that scope is ground truth, not estimated sideslip.
+The MPC uses the states
 
-Mass, Iz and lf are global tags originating in ASM's vehicle mass/additional-load subsystem. Wheelbase and half-track originate in rear-suspension geometry; Caf/Car and rear wheel radii come through `VehicleDynamics/Interface_Out`. Controller lr is constructed from absolute wheelbase minus absolute lf; allocator track is twice `half_tr`. Wheel torque limits come from ASM brake signals. Their numerical runtime values are not established by this static snapshot: capture the loaded vehicle dataset and evaluated parameters with each run.
+$$
+x=\begin{bmatrix}v_y & r\end{bmatrix}^{T},
+$$
 
-## 3. MPC settings and meaning
+where \(v_y\) is lateral velocity and \(r\) is yaw rate. Its control input is the additional yaw moment \(M_z\).
 
-| Setting | Frozen value | Meaning |
+The bicycle model is discretized using a matrix exponential. At each update, the controller solves a quadratic program and applies the first optimized command.
+
+The objective penalizes:
+
+- Yaw-rate tracking error.
+- Normalized lateral velocity.
+- Changes in normalized yaw moment.
+- Violation of the soft sideslip constraint.
+
+| Parameter | Value |
+|---|---:|
+| Controller sample time | 0.1 s |
+| Prediction horizon | 15 steps / 1.5 s |
+| Yaw-rate error weight | 50 |
+| Normalized lateral-velocity weight | 1000 |
+| Input-increment weight | 0.5 |
+| Slack weight | 10,000,000 |
+| Soft sideslip threshold | 3° |
+| Normalized input bounds | −1 to 1 |
+| Normalized input-increment bounds | ±0.25 per update |
+| Optimization solver | `quadprog`, active-set |
+
+The model coefficients are updated using the supplied longitudinal speed and held fixed during each optimization. This is a speed-scheduled linear MPC.
+
+The sideslip constraint is soft: it penalizes predicted violations but does not guarantee that the actual vehicle remains within the threshold.
+
+### Flatness-Based DYC
+
+The flatness-based controller uses the bicycle-model dynamics to track the same external yaw-rate reference.
+
+It generates a compatible lateral-velocity reference and reconstructs the yaw moment required to obtain the desired tracking-error dynamics. Moment saturation and rate limiting are applied before brake allocation.
+
+### No-DYC Baseline
+
+The no-DYC variant sets the additional custom yaw-moment command to zero before allocation. It provides a baseline for assessing the effect of the custom stability controller.
+
+This does not automatically imply that all built-in ASM braking or stability functions are disabled; those settings must be documented for each experiment.
+
+## Desired Yaw Rate
+
+A separate reference generator computes the desired yaw rate using the steady-state bicycle model. The reference is limited using the assumed friction coefficient and passed through a first-order filter.
+
+Keeping the reference outside the controller allows direct comparison of desired and actual yaw rate.
+
+The supplied model snapshots use a nominal controller friction coefficient of **0.5**. The ModelDesk road friction coefficient is a separate experiment setting and must be recorded independently.
+
+## Differential-Braking Allocation
+
+The requested yaw moment is distributed between the front and rear axles according to the yaw-rate tracking error.
+
+The allocator:
+
+1. Determines a front/rear braking share.
+2. Selects the left or right wheels according to the requested moment direction.
+3. Converts yaw moment into wheel braking torques.
+4. Limits each command using its wheel brake-torque limit.
+
+The implementation approximates front-wheel radii using the corresponding rear-wheel radii and uses a common track width for both axles.
+
+## State Estimation
+
+The estimation variant replaces direct longitudinal and lateral velocity feedback with estimates from:
+
+- A scalar Kalman filter for longitudinal velocity.
+- A speed-scheduled linear Kalman filter for lateral velocity and yaw rate.
+
+Estimator inputs include longitudinal and lateral acceleration, measured yaw rate, wheel-speed-derived longitudinal velocity, steering angle and a delayed reconstruction of the allocated yaw moment.
+
+The estimator code assumes a sample time of **0.01 s**. Its effective execution period must be checked in the configured Simulink/dSPACE environment.
+
+Ground-truth ASM velocities remain available for evaluating estimation error.
+
+## Evaluation Scenarios
+
+The project evaluation covers the following operating conditions:
+
+| Study | Road friction coefficient | Speed condition |
 |---|---:|---|
-| Controller period | 0.1 s | Explicit discrete chart setting agrees with code |
-| Prediction steps | 15 | 1.5 s nominal horizon |
-| Q | 50 | Squared yaw-rate tracking error, in (rad/s)² |
-| Qb | 1000 | Squared normalized lateral velocity; zero is its target |
-| R | 0.5 | Squared normalized input increments |
-| lambda | 10,000,000 | Squared nonnegative sideslip slack |
-| betaMax | 3 degrees | Soft predicted sideslip threshold |
-| Input bounds | -1 to +1 | Normalized yaw moment |
-| Increment bound | +/-0.25 per update | Normalized moment slew |
-| Preview decay | 0 | Steering/reference held constant over horizon |
-| Solver | quadprog, active-set | 30 decision variables: 15 inputs + 15 slacks |
+| Controller comparison | 0.3 | Acceleration from 0 to 60 mph |
+| Controller comparison | 0.3 | Acceleration from 60 to 93 mph |
+| Controller comparison | 0.4 | Maintaining 125 mph |
+| State-estimation study | 0.4 | Acceleration from 0 to 60 mph with measurement noise |
 
-The code uses u = M_z/MzMax, b = v_y/[v_x tan(betaMax)]. With positive frozen speed, |b| <= 1 corresponds to |atan2(v_y,v_x)| <= betaMax. b is a normalized lateral-velocity quantity, not exactly beta/betaMax.
+For controller comparisons, the vehicle dataset, road, driver settings and initial conditions should be held consistent. Any controller–road friction mismatch should be identified explicitly.
 
-For j=1,...,15, the cost is
+Quantitative comparisons should report yaw-rate tracking error, peak sideslip, time above the selected sideslip threshold, braking effort and vehicle speed. Estimator evaluation should additionally report velocity-estimation errors.
 
-    J = sum[50*(r_j-r_ref)^2 + 1000*b_j^2
-            + 0.5*(u_j-u_(j-1))^2 + 10^7*s_j^2]
+## Model Files
 
-subject to the exact zero-order-hold discretized bicycle dynamics, -1 <= u_j <= 1, |u_j-u_(j-1)| <= 0.25, |b_j| <= 1+s_j, and s_j >= 0. The previously applied normalized command is u_0. There is no terminal cost/set and no explicit absolute-input penalty. Soft constraints do not guarantee true plant sideslip remains under 3 degrees.
+| File | Description |
+|---|---|
+| `asm_tr_1_hw5_MPC_external_ref7_front_brake.slx` | MPC with direct state feedback |
+| `asm_tr_1_hw5_flatness_external_ref7_front_brake.slx` | Flatness-based DYC |
+| `asm_tr_1_hw5_no_dyc_ref7_front_brake.slx` | Custom DYC disabled |
+| `why_not_compile_estimators_4.slx` | MPC with velocity estimation and noise injection |
 
-At each update, coefficients are frozen at the supplied speed and discretized using the augmented matrix exponential. This is a linear QP at each update, with speed scheduling; it is not nonlinear MPC or robust MPC. Only the first optimized input is applied.
+## Running the Project
 
-The moment scale is
+1. Configure MATLAB/Simulink with the required dSPACE ASM and VEOS installation.
+2. Load the corresponding ASM vehicle dataset and model initialization files.
+3. Load the ModelDesk scenario and confirm road friction, speed profile and driver limits.
+4. Open the desired Simulink model.
+5. Verify sample times, signal units, controller friction assumptions and noise settings.
+6. Generate and execute the VEOS application.
+7. Record signals using ControlDesk and inspect the maneuver in AURELION.
+8. Export measurement data for quantitative comparison.
 
-    Fz_rw = m*9.81*lf/[2*(lf+lr)]
-    MzMax = 0.3*mu*Fz_rw*1.6/2
+The SLX files alone do not provide a complete reproducible simulation. Execution also requires the corresponding vehicle dataset, scenario, initialization dependencies and compatible software installation.
 
-The 0.3 factor is a heuristic braking-grip allowance, not a combined-slip constraint or proof of available tire authority. Controller track is hard-coded to 1.6 m while allocation uses ASM track. Check their agreement. Normalization changes with mu/load parameters; normalized input increments are not a fixed physical moment-rate bound when MzMax changes.
+## Current Status and Limitations
 
-The weights encode strong suppression of lateral motion and slack, smoother commands and yaw tracking. Their numbers are tuning choices, not theoretical optima. Because yaw error and normalized lateral velocity have different scaling, numerical weight ratios alone do not measure the relative physical priorities. A tuning study is needed to justify this choice quantitatively.
+The four supplied models have been preserved as an as-received baseline, with extracted controller code, configuration records and file hashes.
 
-The solver result is used without checking exit status. The input validity guard excludes mu in the MPC. These are documented limitations; no new fallback behavior has been inserted.
+The static audit identified several items requiring attention:
 
-## 4. Flatness-based baseline
+- Additional noise is injected inside MPC and the reference generator in the estimator variant, after velocity estimation.
+- The same added accelerometer-noise signal is shared between longitudinal and lateral acceleration.
+- Injected lateral-acceleration noise variance differs from the KF measurement covariance.
+- Effective estimator and delay execution periods require verification.
+- Allocated-torque-based yaw moment is an approximation of the moment actually achieved at the tires.
+- The linear prediction model does not explicitly represent nonlinear tire saturation or combined-slip dynamics.
 
-Ts=0.1 s, K0=16, K1=8. An internal lateral-velocity reference is generated from the prescribed yaw reference and steering through the bicycle model. The error e=v_y-v_y_ref obeys the intended second-order dynamics e_ddot+8*e_dot+16*e=0 under exact modeling and unsaturated actuation. The controller reconstructs required yaw acceleration/moment, using the model and a finite difference of the desired yaw rate. It does not merely set v_y_ref=0.
+These limitations should be considered when interpreting results. The baseline audit did not execute MATLAB compilation, VEOS generation or simulation.
 
-It shares the MPC's static moment limit and applies +/-0.25*MzMax physical moment change per update. It disables control below 5 m/s and near |A12|<0.5. MPC also disables below 5 m/s. Flatness and MPC guards differ; physical versus normalized stored previous moments also differ when MzMax varies.
+Quantitative results and demonstration media will be added alongside the corresponding measurement data and experiment configurations.
 
-## 5. Reference and brake allocation
+## Documentation
 
-All four files contain `Yaw Rate Reference/Nominal mu = 0.5`. This is the controller/reference friction value, not proof of the ModelDesk road coefficient. A run on road mu=0.3 with controller mu=0.5 is a mismatch experiment, not a matched-friction test.
+See [the implementation baseline audit](docs/BASELINE_AUDIT.md) for controller equations, configuration details, estimator covariances, signal connections and identified limitations.
 
-Reference construction:
+## Author
 
-    L=lf+lr
-    Kus=m/L²*(lr/Caf-lf/Car)
-    r_raw=vx*delta_f/[L*(1+Kus*vx²)]
-    r_target=clip(r_raw, +/-0.9*mu*9.81/vx)
-    r_ref[k]=exp(-0.1/0.15)*r_ref[k-1]
-             +(1-exp(-0.1/0.15))*r_target[k]
-
-The reference chart has an explicit 0.1 s period. Its validity guard resets the filter below 5 m/s and on invalid parameters.
-
-The allocator shares braking across front and rear according to
-
-    e=r-r_ref; w=r/max(|r|,0.05)
-    alpha=clip(0.5+0.5*w*e/0.05,0,1)
-
-alpha is the front share. Positive requested moment brakes left wheels; negative brakes right wheels. Each active wheel receives 2*R*|M_z|/track times its front/rear share, then is individually limited by its brake-torque limit. The same rear-side radius is used for front and rear wheels; one track value is used for both axles. Front commands are routed by global `dT_FL`/`dT_FR` tags into ASM's `BRAKE_DISC`; rear commands use subsystem output ports. Front outputs are therefore connected through tags, even though they are not exposed as subsystem output ports.
-
-## 6. Estimation snapshot
-
-This model implements a scalar KF for vx plus a speed-scheduled linear KF for [vy,r], not an EKF. The code assumes Ts=0.01 s. The KF chart contains no explicit `updateMethod`/`sampleTime` override in its saved XML, and its external moment Unit Delay has SampleTime=-1. The two upstream noise sources specify 0.01 s. Verify the effective compiled periods/rate transitions in MATLAB before declaring timing validated.
-
-Longitudinal prediction: vx_p=vx_hat+Ts*(ax_meas+vy_hat*r_meas). Initial variance=1; Qx=(0.2*Ts)²=4e-6; Rx=0.2²=0.04. Scalar gain Kx=Px_p/(Px_p+Rx). This is a split estimator using the lateral estimate in longitudinal prediction; cross-covariances between the two filters are omitted.
-
-Lateral prediction uses the exact discretization of the bicycle model at max(vx_hat,1 m/s), previous steering and the externally delayed allocated moment. Measurement y=[r_meas;ay_meas], C=[0,1;A11,A12+vx], D=[0;Caf/m]. Prediction/correction are
-
-    x_p=Ad*x_hat+Bd*[Mz_delayed;delta_previous]
-    P_p=Ad*P*Ad'+Q
-    innovation=y-(C*x_p+D*delta_current)
-    K=P_p*C'/(C*P_p*C'+R)
-    x_hat=x_p+K*innovation
-    P=(I-K*C)*P_p
-
-Initial x_hat=[0;0], P=diag(1,0.01).
-
-| Covariance | Value | Interpretation |
-|---|---|---|
-| Q lateral | diag(1.6e-5,2.25e-6) | Per-step state prediction uncertainty |
-| R lateral | diag(4e-6,0.0025) | Assumed gyro and lateral-acceleration measurement variance |
-| R speed | 0.04 | Assumed wheel-speed-derived velocity variance |
-
-These are assumed statistical covariances, not MPC performance weights. Larger R reduces reliance on that measurement; larger Q increases correction relative to prediction. Their physical accuracy and independence assumptions need validation. The Q values scale as Ts² in this implementation; do not interpret them as continuous-time white-noise spectral densities without a separate derivation.
-
-The estimator moment path is verified: allocated and limited wheel torques -> `MATLAB Function3` -> Unit Delay -> KF input 6. The reconstruction is
-
-    Mz_alloc=track/2*((dT_FL+dT_RL)/R_RL-(dT_FR+dT_RR)/R_RR)
-
-The KF has no second internal moment-history variable. This reconstructed moment is a torque-based approximation; tire saturation, ABS modulation, wheel dynamics, front steering geometry and load changes can make actual vehicle yaw moment differ.
-
-## 7. Noise differences that must be disclosed
-
-| Injection in estimator model | Saved value | Consequence |
-|---|---|---|
-| Same Random Number block added to ax and ay | variance 0.05; period 0.01 s | Std 0.2236 m/s²; perfectly shared added component, not independent accelerometer noise |
-| Noise added to yaw measurement | variance 0.000004; period 0.01 s | Std 0.002 rad/s, consistent with gyro R entry |
-| Inside MPC, after receiving estimated vx | std 0.10 m/s | Additional noise after KF output |
-| Inside MPC, after receiving estimated vy | std 0.05 m/s | Additional noise after KF output |
-| Inside reference function | vx std 0.10 m/s | Reference receives its own additional noise |
-
+**Aayush Dulal**  
+Vehicle Dynamics and Control Project
