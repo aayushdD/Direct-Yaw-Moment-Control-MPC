@@ -1,6 +1,5 @@
 # VD_project — implementation baseline v1.0.0
 
-Snapshot: 8 December 2026. Scope: four supplied SLX files, inspected as ZIP/XML archives. This is an **as-received implementation freeze**, with source hashes, extracted code, configuration and connection evidence. The models have not been changed. MATLAB compilation, VEOS generation and simulation were not executed here. This snapshot is not an execution-validated release.
 
 ## 1. Model identification
 
