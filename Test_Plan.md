@@ -1,10 +1,5 @@
 # Test Plan — Vehicle Lateral Stability Control
 
-**Project:** VD_project  
-**Author:** Aayush Dulal  
-**Revision:** 0.2 — 8 December 2026  
-**Status:** Draft for execution; scenario details listed below require confirmation.  
-**Implementation baseline:** v1.0.0, preserved unchanged in the baseline package.
 
 ## 1. Purpose
 
