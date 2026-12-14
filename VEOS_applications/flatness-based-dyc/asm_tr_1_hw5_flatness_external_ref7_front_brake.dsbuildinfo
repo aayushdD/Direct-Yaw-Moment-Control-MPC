@@ -1,0 +1,7 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<BuildInfo
+  xmlns:bldInfo="urn:dSPACE:BuildInfo"
+  bldInfo:version="1">
+  <!--The last modification of the following simulation system: asm_tr_1_hw5_flatness_external_ref7_front_brake.-->
+  <bldInfo:ModificationDate>2026-11-30T22:22:06.4515844Z</bldInfo:ModificationDate>
+</BuildInfo>
